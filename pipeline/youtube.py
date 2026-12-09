@@ -42,7 +42,7 @@ class YouTube:
 
     def recent_upload_ids(self, uploads_playlist: str):
         """업로드 목록 최신 50개의 (video_id, 게시시각)"""
-        data = self._get("playlistItems", part="contentDetails", playlistId=uploads_playlist, maxResults=50)
+        data = self._get("playlistItems", part="contentDetails", playlistId=uploads_playlist, maxResults=20)
         out = []
         for it in data.get("items", []):
             cd = it.get("contentDetails", {})
