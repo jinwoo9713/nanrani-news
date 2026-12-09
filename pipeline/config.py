@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 #   방송사를 빼고 싶으면 해당 줄을 지우거나 앞에 # 를 붙이세요.
 # ─────────────────────────────────────────────
 CHANNELS = [
-    {"key": "kbs",    "name": "KBS",      "handle": "@KBSnews"},
+    {"key": "kbs",    "name": "KBS",      "handle": "@newskbs"},
     {"key": "mbc",    "name": "MBC",      "handle": "@MBCNEWS11"},
     {"key": "sbs",    "name": "SBS",      "handle": "@sbsnews8"},
     {"key": "jtbc",   "name": "JTBC",     "handle": "@jtbc_news"},
