@@ -52,7 +52,7 @@ ISSUE_KEEP_DAYS = 30         # 사이트에 보여줄 쟁점 보관 기간
 #   무료 등급은 하루 YouTube 영상 8시간까지 처리 가능.
 #   여유를 두고 7시간으로 제한합니다.
 # ─────────────────────────────────────────────
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash"  # 모델 이름은 README 참고
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"  # 모델 이름은 README 참고
 DAILY_VIDEO_SEC_BUDGET = 7 * 3600
 MAX_REQUEST_VIDEO_SEC = 25 * 60   # 한 번의 비교 분석에 넣을 영상 총길이 상한
 MAX_ISSUES_PER_RUN = 12           # 한 번 실행할 때 분석할 쟁점 수 상한
