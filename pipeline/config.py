@@ -31,7 +31,7 @@ CHANNELS = [
 ]
 
 # AI 블라인드 분석 때 제목에서 지울 방송사·프로그램 이름
-# (예: "… / KBS 2026.12.09." 같은 꼬리표)
+# (예: "… / KBS 2026.12.09." 같은 꼬리표)    
 BRAND_WORDS = [
     "KBS", "MBC", "SBS", "JTBC", "연합뉴스TV", "연합뉴스", "MBN", "TV조선", "TV CHOSUN",
     "채널A", "채널에이", "YTN", "뉴스9", "뉴스데스크", "8뉴스", "뉴스룸", "뉴스A",
@@ -41,7 +41,7 @@ BRAND_WORDS = [
 # ─────────────────────────────────────────────
 # 수집 규칙
 # ─────────────────────────────────────────────
-LOOKBACK_HOURS = 36          # 이보다 오래된 영상은 새로 수집하지 않음
+LOOKBACK_HOURS = 24          # 이보다 오래된 영상은 새로 수집하지 않음
 MIN_VIDEO_SEC = 40           # 너무 짧은 영상(쇼츠·예고) 제외
 MAX_VIDEO_SEC = 20 * 60      # 20분 넘는 영상(전체 방송·라이브 다시보기) 제외
 ISSUE_ACTIVE_DAYS = 5        # 최근 N일 안에 갱신된 쟁점에만 새 영상을 붙임
@@ -56,7 +56,7 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"  # 모�
 DAILY_VIDEO_SEC_BUDGET = 7 * 3600
 MAX_REQUEST_VIDEO_SEC = 25 * 60   # 한 번의 비교 분석에 넣을 영상 총길이 상한
 MAX_ISSUES_PER_RUN = 12           # 한 번 실행할 때 분석할 쟁점 수 상한
-GROUP_BATCH_SIZE = 120            # 쟁점 묶기 1회 호출에 넣을 영상 수
+GROUP_BATCH_SIZE = 40            # 쟁점 묶기 1회 호출에 넣을 영상 수
 SLEEP_BETWEEN_AI_CALLS = 8        # 초. 무료 등급의 분당 요청 제한 대비
 
 # ─────────────────────────────────────────────
