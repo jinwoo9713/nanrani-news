@@ -1,0 +1,18 @@
+name: 채널 핸들 확인
+
+on:
+  workflow_dispatch: {}   # Actions 탭에서 수동 실행
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: config.py 의 핸들이 공식 채널인지 확인
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python -m pipeline.check_channels
