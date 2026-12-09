@@ -1,0 +1,65 @@
+{
+ "kbs": {
+  "channel_id": "UCcQTRi69dsVYHN3exePtZ1A",
+  "title": "KBS News",
+  "subscribers": "3750000",
+  "uploads": "UUcQTRi69dsVYHN3exePtZ1A",
+  "handle": "@newskbs"
+ },
+ "mbc": {
+  "channel_id": "UCF4Wxdo3inmxP-Y59wXDsFw",
+  "title": "MBCNEWS",
+  "subscribers": "6220000",
+  "uploads": "UUF4Wxdo3inmxP-Y59wXDsFw",
+  "handle": "@MBCNEWS11"
+ },
+ "sbs": {
+  "channel_id": "UCkinYTS9IHqOEwR1Sze2JTw",
+  "title": "SBS 뉴스",
+  "subscribers": "5320000",
+  "uploads": "UUkinYTS9IHqOEwR1Sze2JTw",
+  "handle": "@sbsnews8"
+ },
+ "jtbc": {
+  "channel_id": "UCsU-I-vHLiaMfV_ceaYz5rQ",
+  "title": "JTBC News",
+  "subscribers": "4930000",
+  "uploads": "UUsU-I-vHLiaMfV_ceaYz5rQ",
+  "handle": "@jtbc_news"
+ },
+ "yonhap": {
+  "channel_id": "UCTHCOPwqNfZ0uiKOvFyhGwg",
+  "title": "연합뉴스TV",
+  "subscribers": "2320000",
+  "uploads": "UUTHCOPwqNfZ0uiKOvFyhGwg",
+  "handle": "@yonhapnewstv23"
+ },
+ "mbn": {
+  "channel_id": "UCG9aFJTZ-lMCHAiO1KJsirg",
+  "title": "MBN News",
+  "subscribers": "2600000",
+  "uploads": "UUG9aFJTZ-lMCHAiO1KJsirg",
+  "handle": "@mbn"
+ },
+ "tvchosun": {
+  "channel_id": "UCWlV3Lz_55UaX4JsMj-z__Q",
+  "title": "뉴스TVCHOSUN",
+  "subscribers": "3160000",
+  "uploads": "UUWlV3Lz_55UaX4JsMj-z__Q",
+  "handle": "@tvchosunnews"
+ },
+ "channela": {
+  "channel_id": "UCfq4V1DAuaojnr2ryvWNysw",
+  "title": "채널A News",
+  "subscribers": "3560000",
+  "uploads": "UUfq4V1DAuaojnr2ryvWNysw",
+  "handle": "@channelA-news"
+ },
+ "ytn": {
+  "channel_id": "UChlgI3UHCOnwUGzWzbJ3H5w",
+  "title": " YTN",
+  "subscribers": "5440000",
+  "uploads": "UUhlgI3UHCOnwUGzWzbJ3H5w",
+  "handle": "@ytnnews24"
+ }
+}
