@@ -2,9 +2,8 @@ name: 뉴스 수집·분석
 
 on:
   schedule:
-    # 6시간마다 (UTC 기준 17분. 한국 시간 02:17, 08:17, 14:17, 20:17)
     - cron: "17 */6 * * *"
-  workflow_dispatch: {}   # Actions 탭에서 수동 실행 가능
+  workflow_dispatch: {}
 
 permissions:
   contents: write
@@ -27,6 +26,18 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      - name: 사이트 주소 계산 (공유 미리보기용)
+        env:
+          SITE_URL_VAR: ${{ vars.SITE_URL }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          if [ -n "$SITE_URL_VAR" ]; then
+            echo "SITE_URL=$SITE_URL_VAR" >> "$GITHUB_ENV"
+          else
+            echo "SITE_URL=https://$(echo "$OWNER" | tr 'A-Z' 'a-z').github.io/$REPO/" >> "$GITHUB_ENV"
+          fi
+
       - name: 파이프라인 실행
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -38,7 +49,7 @@ jobs:
         run: |
           git config user.name "news-bot"
           git config user.email "news-bot@users.noreply.github.com"
-          git add state docs/data
+          git add -A state docs
           if git diff --cached --quiet; then
             echo "변경 없음"
           else
