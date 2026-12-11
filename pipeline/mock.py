@@ -7,12 +7,14 @@ from datetime import datetime, timedelta, timezone
 
 from . import config
 
-# 쟁점 태그 → 이 쟁점을 '보도한' 가상 방송사 목록 (누락 표시 확인용으로 일부러 들쭉날쭉하게)
+# 쟁점 태그 → {며칠 전: 그날 '보도한' 가상 방송사} (여러 날 이어지는 쟁점·누락 표시 확인용)
 MOCK_ISSUES = {
-    "가": ["kbs", "mbc", "sbs", "jtbc", "yonhap", "mbn", "tvchosun", "channela", "ytn"],
-    "나": ["kbs", "mbc", "jtbc", "ytn", "tvchosun"],
-    "다": ["sbs", "mbn", "channela", "yonhap"],
-    "라": ["mbc"],
+    "가": {2: ["kbs", "mbc", "ytn"],
+           1: ["kbs", "mbc", "sbs", "jtbc", "yonhap", "tvchosun"],
+           0: ["kbs", "mbc", "sbs", "jtbc", "yonhap", "mbn", "tvchosun", "channela", "ytn"]},
+    "나": {0: ["kbs", "mbc", "jtbc", "ytn", "tvchosun"]},
+    "다": {1: ["sbs", "mbn", "channela", "yonhap"]},
+    "라": {0: ["mbc"]},
 }
 
 
@@ -24,19 +26,26 @@ class MockYouTube:
         self.uploads = {c["key"]: [] for c in config.CHANNELS}
         self.details = {}
         n = 0
+        from zoneinfo import ZoneInfo
+        kst_midnight = datetime.now(ZoneInfo("Asia/Seoul")).replace(hour=0, minute=30, second=0, microsecond=0)
+        steps = {2: "첫 보도", 1: "후속 전개", 0: "최신 상황"}
         for c in config.CHANNELS:
             items = []
-            for tag, chans in MOCK_ISSUES.items():
-                if c["key"] in chans:
-                    items.append((f"[예시 데이터] 가상 쟁점 {tag}에 대한 리포트 / {c['name']} 2026.12.09.", rnd.randint(90, 260)))
-            items.append((f"[예시 데이터] 오늘 날씨 / {c['name']}", 70))          # 쟁점 아님 → 제외
-            items.append((f"[예시 데이터] 예고 영상 / {c['name']}", 15))          # 너무 짧음 → 제외
-            if c["key"] == "kbs":                                                   # 같은 제목 재업로드 → 중복
-                items.append((f"[예시 데이터] 가상 쟁점 가에 대한 리포트 / {c['name']} 2026.12.09.", 200))
-            for title, dur in items:
+            for tag, by_day in MOCK_ISSUES.items():
+                for ago, chans in by_day.items():
+                    if c["key"] in chans:
+                        items.append((f"[예시 데이터] 가상 쟁점 {tag} — {steps[ago]} 리포트 / {c['name']}", rnd.randint(90, 260), ago))
+            items.append((f"[예시 데이터] 오늘 날씨 / {c['name']}", 70, 0))          # 쟁점 아님 → 제외
+            items.append((f"[예시 데이터] 예고 영상 / {c['name']}", 15, 0))          # 너무 짧음 → 제외
+            if c["key"] == "kbs":                                                      # 같은 제목 재업로드 → 중복
+                items.append((f"[예시 데이터] 가상 쟁점 가 — 최신 상황 리포트 / {c['name']}", 200, 0))
+            for title, dur, ago in items:
                 n += 1
                 vid = f"mock{n:05d}"
-                pub = (now - timedelta(minutes=rnd.randint(10, 600) + n)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                base = kst_midnight - timedelta(days=ago)
+                mins = rnd.randint(60, 600) + n
+                t = min(base + timedelta(minutes=mins), now.astimezone(ZoneInfo("Asia/Seoul")) - timedelta(minutes=5))
+                pub = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 self.uploads[c["key"]].append((vid, pub))
                 self.details[vid] = {"title": title, "description": "예시 데이터입니다. 실제 영상이 아닙니다.",
                                      "published_at": pub, "duration_sec": dur, "live": False,
@@ -77,11 +86,12 @@ class MockAI:
             assigns.append({"video_id": v["id"], "issue_id": iid})
         return {"assignments": assigns, "new_issues": new}
 
-    def analyze(self, issue_title, labeled):
+    def analyze(self, issue_title, labeled, day=""):
         L = [x[0] for x in labeled]
         half = max(1, len(L) // 2)
         return {
-            "summary": f"'{issue_title}'에 대한 예시 요약입니다. 실제 AI가 영상을 보고 작성하면 이 자리에 쟁점 설명이 들어갑니다.",
+            "headline": f"(예시) {day}의 진행 상황 한 줄",
+            "summary": f"'{issue_title}'의 {day} 보도에 대한 예시 요약입니다. 실제 AI가 영상을 보고 작성하면 이 자리에 쟁점 설명이 들어갑니다.",
             "common_facts": ["(예시) 모든 영상이 공통으로 전한 사실 1", "(예시) 모든 영상이 공통으로 전한 사실 2"],
             "partial_facts": [
                 {"fact": "(예시) 일부 영상만 언급한 사실 — 예: 특정 수치나 반대 측 발언", "videos": L[:half]},
@@ -95,3 +105,7 @@ class MockAI:
             "per_video": [{"video": l, "one_line": f"(예시) 영상 {l}의 핵심 한 줄"} for l in L],
             "caution": "(예시) 영상 길이가 서로 달라 다룬 내용의 양에 차이가 있습니다.",
         }
+
+    def progress(self, issue_title, items):
+        days = ", ".join(x["date"] for x in items)
+        return {"overview": f"(예시) {days}에 걸친 경과 요약입니다. 실제로는 날짜별 공통 사실만으로 시간 순서대로 정리합니다."}

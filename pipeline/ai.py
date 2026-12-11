@@ -52,17 +52,25 @@ class Gemini:
 
     def group(self, videos, issues):
         payload = {
-            "existing_issues": [{"id": i["id"], "title": i["title"], "keywords": i.get("keywords", [])} for i in issues],
+            "existing_issues": [{"id": i["id"], "title": i["title"], "keywords": i.get("keywords", []),
+                                 "latest": i.get("_latest", "")} for i in issues],
             "new_videos": [{"video_id": v["id"], "title": v["title"], "description": v["description"][:200]} for v in videos],
         }
         text = _prompt("group") + "\n\n[입력]\n" + json.dumps(payload, ensure_ascii=False)
         return self._call(text)
 
-    def analyze(self, issue_title, labeled_videos):
+    def analyze(self, issue_title, labeled_videos, day=""):
         """labeled_videos: [(label, title, video_id)] — 방송사 이름은 넘기지 않음"""
         t = self.types
-        parts = [t.Part(text=_prompt("analyze").replace("{issue_title}", issue_title))]
+        text = _prompt("analyze").replace("{issue_title}", issue_title).replace("{day}", day)
+        parts = [t.Part(text=text)]
         for label, title, vid in labeled_videos:
             parts.append(t.Part(text=f"\n[영상 {label}] 제목: {title}"))
             parts.append(t.Part(file_data=t.FileData(file_uri=f"https://www.youtube.com/watch?v={vid}")))
         return self._call(t.Content(role="user", parts=parts), media_low=True)
+
+    def progress(self, issue_title, day_items):
+        """day_items: [{"date", "headline", "common_facts"}] — 텍스트만, 영상 없음"""
+        text = (_prompt("progress").replace("{issue_title}", issue_title)
+                + "\n\n[날짜별 공통 사실]\n" + json.dumps(day_items, ensure_ascii=False))
+        return self._call(text)

@@ -4,7 +4,7 @@
     python -m pipeline.run            # 실제 실행 (YOUTUBE_API_KEY, GEMINI_API_KEY 필요)
     python -m pipeline.run --mock     # 네트워크 없이 예시 데이터로 실행 (화면 확인용)
 
-순서: ① 수집 → ② 중복 제거·필터 → ③ 쟁점 묶기(AI) → ④ 비교 분석(AI) → ⑤ 사이트 데이터 출력
+순서: ① 수집 → ② 중복 제거·필터 → ③ 쟁점 묶기(AI) → ④ 날짜별 비교 분석(AI) → ⑤ 경과 요약(AI) → ⑥ 사이트 출력
 """
 import argparse
 import os
@@ -18,12 +18,28 @@ from zoneinfo import ZoneInfo
 from . import config, store
 from .store import now_iso, parse_iso
 
+KST = ZoneInfo("Asia/Seoul")
+
+
+def cfg(name, default):
+    """예전 config.py 에 없는 새 설정은 기본값을 씀 (config.py 를 덮어쓰지 않아도 동작하도록)"""
+    return getattr(config, name, default)
+
+
 def state_files(mock=False):
     d = config.STATE_DIR.parent / "state_mock" if mock else config.STATE_DIR
     return {k: d / f"{k}.json" for k in ("channels", "videos", "issues", "usage")}
 
 
 # ───────────────────────── 유틸 ─────────────────────────
+def kst_day(iso: str) -> str:
+    return parse_iso(iso).astimezone(KST).strftime("%Y-%m-%d")
+
+
+def today_kst() -> str:
+    return datetime.now(KST).strftime("%Y-%m-%d")
+
+
 def norm_title(t: str) -> str:
     """중복 판별용: 날짜·괄호·기호·공백 제거"""
     t = re.sub(r"\[[^\]]*\]|\([^)]*\)|【[^】]*】", "", t)
@@ -48,6 +64,40 @@ def anonymize_title(t: str) -> str:
 def budget_day() -> str:
     # Gemini 무료 한도는 태평양 시간 자정에 초기화된다고 보고 보수적으로 계산
     return datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
+
+
+def latest_text(issue) -> str:
+    """쟁점 묶기 때 AI에게 알려줄 '가장 최근 진행' 한 줄"""
+    if issue.get("progress", {}).get("overview"):
+        return issue["progress"]["overview"][:200]
+    days = issue.get("days", {})
+    for d in sorted(days, reverse=True):
+        a = days[d].get("analysis") or {}
+        if a.get("headline") or a.get("summary"):
+            return (a.get("headline") or a.get("summary"))[:200]
+    return ""
+
+
+# ───────────────────────── 예전 데이터 이전 ─────────────────────────
+def migrate(issues, videos):
+    """v1(쟁점당 분석 1개) → v2(날짜별 분석)"""
+    n = 0
+    for i in issues.values():
+        if i.get("v") == 2:
+            continue
+        i.setdefault("days", {})
+        old = i.pop("analysis", None)
+        old_ids = i.pop("analyzed_video_ids", [])
+        if old:
+            pubs = [videos[v]["published_at"] for v in old_ids if v in videos]
+            day = kst_day(max(pubs)) if pubs else kst_day(old.get("analyzed_at", i["updated_at"]))
+            old.setdefault("headline", "")
+            i["days"][day] = {"analysis": old, "analyzed_video_ids": old_ids}
+            i["last_analyzed_at"] = old.get("analyzed_at")
+        i["v"] = 2
+        n += 1
+    if n:
+        print(f"  예전 형식 쟁점 {n}개를 새 형식으로 옮김")
 
 
 # ───────────────────────── ① 수집 ─────────────────────────
@@ -112,8 +162,10 @@ def group(ai, videos, issues):
     pending = [v for v in videos.values() if v["status"] == "new"]
     if not pending:
         return
-    active_cut = datetime.now(timezone.utc) - timedelta(days=config.ISSUE_ACTIVE_DAYS)
+    active_cut = datetime.now(timezone.utc) - timedelta(days=cfg("ISSUE_ACTIVE_DAYS", 7))
     active = [i for i in issues.values() if parse_iso(i["updated_at"]) >= active_cut]
+    for i in active:
+        i["_latest"] = latest_text(i)
     n_new = 0
     for b in range(0, len(pending), config.GROUP_BATCH_SIZE):
         batch = pending[b:b + config.GROUP_BATCH_SIZE]
@@ -121,10 +173,11 @@ def group(ai, videos, issues):
         temp_map = {}
         for ni in res.get("new_issues", []):
             iid = "i" + datetime.now(timezone.utc).strftime("%y%m%d%H%M") + f"{len(issues):04d}"
-            issues[iid] = {"id": iid, "title": ni.get("title", "(제목 없음)")[:60],
+            while iid in issues:
+                iid += "x"
+            issues[iid] = {"id": iid, "v": 2, "title": ni.get("title", "(제목 없음)")[:60],
                            "keywords": ni.get("keywords", [])[:8], "created_at": now_iso(),
-                           "updated_at": now_iso(), "video_ids": [], "analysis": None,
-                           "analyzed_video_ids": []}
+                           "updated_at": now_iso(), "video_ids": [], "days": {}}
             temp_map[ni.get("temp_id")] = iid
             active.append(issues[iid])
             n_new += 1
@@ -147,22 +200,24 @@ def group(ai, videos, issues):
                 v["status"] = "new"
         if b + config.GROUP_BATCH_SIZE < len(pending):
             time.sleep(config.SLEEP_BETWEEN_AI_CALLS)
-    # 영상이 하나도 안 붙은 새 쟁점 정리
+    for i in issues.values():
+        i.pop("_latest", None)
     for iid in [k for k, i in issues.items() if not i["video_ids"]]:
         del issues[iid]
         n_new -= 1
     print(f"  쟁점 묶기 완료: 새 쟁점 {max(n_new, 0)}개, 처리 영상 {len(pending)}개")
 
 
-# ───────────────────────── ④ 비교 분석 ─────────────────────────
-def representatives(issue, videos):
-    """방송사별 최신 영상 1개씩, 총길이 상한 안에서"""
+# ───────────────────────── ④ 날짜별 비교 분석 ─────────────────────────
+def day_representatives(issue, videos, day):
+    """그날 올라온 영상 중 방송사별 최신 1개씩, 총길이 상한 안에서"""
     by_ch = {}
     for vid in issue["video_ids"]:
         v = videos.get(vid)
-        if v and v["status"] == "assigned":
-            if v["channel"] not in by_ch or v["published_at"] > by_ch[v["channel"]]["published_at"]:
-                by_ch[v["channel"]] = v
+        if not v or v["status"] != "assigned" or kst_day(v["published_at"]) != day:
+            continue
+        if v["channel"] not in by_ch or v["published_at"] > by_ch[v["channel"]]["published_at"]:
+            by_ch[v["channel"]] = v
     picked, total = [], 0
     for v in sorted(by_ch.values(), key=lambda x: x["duration_sec"]):
         if total + v["duration_sec"] > config.MAX_REQUEST_VIDEO_SEC or len(picked) >= 10:
@@ -173,138 +228,156 @@ def representatives(issue, videos):
 
 
 def analyze(ai, videos, issues, usage):
-    day = budget_day()
-    used = usage.get(day, 0)
+    """
+    - 같은 쟁점은 ANALYZE_INTERVAL_HOURS(기본 12시간)에 한 번만 분석
+    - 분석 단위는 '날짜(한국 시간)': 오늘·어제 중 새 영상이 생긴 날을 분석
+    - 지난 날짜의 분석은 지우지 않고 쌓음 → 타임라인
+    """
+    interval = timedelta(hours=cfg("ANALYZE_INTERVAL_HOURS", 12))
+    now = datetime.now(timezone.utc)
+    t = today_kst()
+    y = (datetime.now(KST) - timedelta(days=1)).strftime("%Y-%m-%d")
+    day_used = budget_day()
+    used = usage.get(day_used, 0)
+
     todo = []
     for i in issues.values():
-        reps, total = representatives(i, videos)
-        if len(reps) < 2:
-            continue  # 한 곳만 보도한 쟁점은 비교할 대상이 없음
-        if sorted(v["id"] for v in reps) == sorted(i.get("analyzed_video_ids", [])):
-            continue  # 바뀐 게 없음
-        todo.append((len(reps), i, reps, total))
+        last = i.get("last_analyzed_at")
+        if last and now - parse_iso(last) < interval:
+            continue
+        jobs = []
+        for d in (y, t):
+            reps, total = day_representatives(i, videos, d)
+            if len(reps) < 2:
+                continue  # 그날 한 곳만 보도 → 비교 대상 없음
+            prev = i.get("days", {}).get(d, {}).get("analyzed_video_ids", [])
+            if sorted(v["id"] for v in reps) == sorted(prev):
+                continue  # 바뀐 게 없음
+            jobs.append((d, reps, total))
+        if jobs:
+            todo.append((max(len(j[1]) for j in jobs), i, jobs))
     # 보도한 방송사가 많은 쟁점 → 최근 갱신된 쟁점 순
     todo.sort(key=lambda x: (-x[0], -parse_iso(x[1]["updated_at"]).timestamp()))
 
     done = 0
-    for _, issue, reps, total in todo:
+    for _, issue, jobs in todo:
         if done >= config.MAX_ISSUES_PER_RUN:
             break
-        if used + total > config.DAILY_VIDEO_SEC_BUDGET:
-            print(f"  오늘 영상 분석 한도 도달 ({used // 60}분 사용) — 나머지는 다음 실행에서")
-            break
-        labels = string.ascii_uppercase
-        labeled = [(labels[k], anonymize_title(v["title"]), v["id"]) for k, v in enumerate(reps)]
-        label_to_ch = {labels[k]: v["channel"] for k, v in enumerate(reps)}
-        try:
-            res = ai.analyze(issue["title"], labeled)
-        except Exception as e:
-            print(f"  ! 분석 실패 [{issue['title']}]: {e}")
-            continue
-        used += total
-        usage[day] = used
+        analyzed_any = False
+        for day, reps, total in jobs:
+            if used + total > config.DAILY_VIDEO_SEC_BUDGET:
+                print(f"  오늘 영상 분석 한도 도달 ({used // 60}분 사용) — 나머지는 다음 실행에서")
+                usage[day_used] = used
+                return
+            labels = string.ascii_uppercase
+            labeled = [(labels[k], anonymize_title(v["title"]), v["id"]) for k, v in enumerate(reps)]
+            label_to_ch = {labels[k]: v["channel"] for k, v in enumerate(reps)}
+            try:
+                res = ai.analyze(issue["title"], labeled, day=f"{int(day[5:7])}월 {int(day[8:10])}일")
+            except Exception as e:
+                print(f"  ! 분석 실패 [{issue['title']} / {day}]: {e}")
+                continue
+            used += total
+            usage[day_used] = used
 
-        def to_ch(lst):
-            return [label_to_ch[x.strip().upper()] for x in (lst or []) if x.strip().upper() in label_to_ch]
+            def to_ch(lst):
+                return [label_to_ch[x.strip().upper()] for x in (lst or []) if x.strip().upper() in label_to_ch]
 
-        issue["analysis"] = {
-            "summary": res.get("summary", ""),
-            "common_facts": res.get("common_facts", []),
-            "partial_facts": [{"fact": p.get("fact", ""), "channels": to_ch(p.get("videos"))}
-                              for p in res.get("partial_facts", [])],
-            "framing_differences": [
-                {"point": f.get("point", ""),
-                 "positions": [{"channels": to_ch(p.get("videos")), "description": p.get("description", "")}
-                               for p in f.get("positions", [])]}
-                for f in res.get("framing_differences", [])],
-            "per_channel": {label_to_ch[p["video"].strip().upper()]: p.get("one_line", "")
-                            for p in res.get("per_video", []) if p.get("video", "").strip().upper() in label_to_ch},
-            "caution": res.get("caution", ""),
-            "analyzed_channels": [v["channel"] for v in reps],
-            "analyzed_at": now_iso(),
-            "model": getattr(ai, "model", "mock"),
-        }
-        issue["analyzed_video_ids"] = [v["id"] for v in reps]
-        done += 1
-        print(f"  분석 완료: {issue['title']} ({len(reps)}개 방송사, {total // 60}분)")
-        time.sleep(config.SLEEP_BETWEEN_AI_CALLS)
-    # 오래된 사용량 기록 정리
+            issue.setdefault("days", {})[day] = {
+                "analysis": {
+                    "headline": res.get("headline", ""),
+                    "summary": res.get("summary", ""),
+                    "common_facts": res.get("common_facts", []),
+                    "partial_facts": [{"fact": p.get("fact", ""), "channels": to_ch(p.get("videos"))}
+                                      for p in res.get("partial_facts", [])],
+                    "framing_differences": [
+                        {"point": f.get("point", ""),
+                         "positions": [{"channels": to_ch(p.get("videos")), "description": p.get("description", "")}
+                                       for p in f.get("positions", [])]}
+                        for f in res.get("framing_differences", [])],
+                    "per_channel": {label_to_ch[p["video"].strip().upper()]: p.get("one_line", "")
+                                    for p in res.get("per_video", [])
+                                    if p.get("video", "").strip().upper() in label_to_ch},
+                    "caution": res.get("caution", ""),
+                    "analyzed_channels": [v["channel"] for v in reps],
+                    "analyzed_at": now_iso(),
+                    "model": getattr(ai, "model", "mock"),
+                },
+                "analyzed_video_ids": [v["id"] for v in reps],
+            }
+            analyzed_any = True
+            print(f"  분석 완료: {issue['title']} / {day} ({len(reps)}개 방송사, {total // 60}분)")
+            time.sleep(config.SLEEP_BETWEEN_AI_CALLS)
+        if analyzed_any:
+            issue["last_analyzed_at"] = now_iso()
+            issue["needs_progress"] = True
+            done += 1
     for k in sorted(usage)[:-7]:
         del usage[k]
 
 
-# ───────────────────────── ⑤ 사이트 데이터 ─────────────────────────
-def export(videos, issues, yt_calls, mock=False):
-    keep_cut = datetime.now(timezone.utc) - timedelta(days=config.ISSUE_KEEP_DAYS)
-    out = []
+# ───────────────────────── ⑤ 경과 요약 ─────────────────────────
+def progress(ai, issues):
+    """분석된 날이 2일 이상인 쟁점: 날짜별 '공통 사실'만으로 경과를 요약 (텍스트만 사용 → 한도 부담 적음)"""
+    n = 0
     for i in issues.values():
-        if parse_iso(i["updated_at"]) < keep_cut:
+        if not i.pop("needs_progress", False):
             continue
-        coverage = {}
-        for vid in i["video_ids"]:
-            v = videos.get(vid)
-            if not v:
-                continue
-            coverage.setdefault(v["channel"], []).append(
-                {"id": v["id"], "title": v["title"], "published_at": v["published_at"],
-                 "duration_sec": v["duration_sec"]})
-        for lst in coverage.values():
-            lst.sort(key=lambda x: x["published_at"], reverse=True)
-        if not coverage:
+        days = {d: x["analysis"] for d, x in i.get("days", {}).items() if x.get("analysis")}
+        if len(days) < 2:
             continue
-        out.append({"id": i["id"], "title": i["title"], "keywords": i.get("keywords", []),
-                    "created_at": i["created_at"], "updated_at": i["updated_at"],
-                    "coverage": coverage, "analysis": i.get("analysis")})
-    out.sort(key=lambda x: x["updated_at"], reverse=True)
-
-    meta = {
-        "generated_at": now_iso(),
-        "mock": mock,
-        "channels": [{"key": c["key"], "name": c["name"]} for c in config.CHANNELS],
-        "model": "예시 데이터(AI 미사용)" if mock else config.GEMINI_MODEL,
-        "brand_words": config.BRAND_WORDS,
-        "rules": {
-            "lookback_hours": config.LOOKBACK_HOURS,
-            "min_video_sec": config.MIN_VIDEO_SEC,
-            "max_video_sec": config.MAX_VIDEO_SEC,
-            "issue_active_days": config.ISSUE_ACTIVE_DAYS,
-            "issue_keep_days": config.ISSUE_KEEP_DAYS,
-        },
-        "prompts": {
-            "group": (config.PROMPT_DIR / "group.txt").read_text(encoding="utf-8"),
-            "analyze": (config.PROMPT_DIR / "analyze.txt").read_text(encoding="utf-8"),
-        },
-        "stats": {
-            "issues": len(out),
-            "videos_tracked": len(videos),
-            "youtube_api_calls_this_run": yt_calls,
-        },
-    }
-    store.save(config.SITE_DATA_DIR / "issues.json", out, pretty=False)
-    store.save(config.SITE_DATA_DIR / "meta.json", meta)
-    print(f"  사이트 데이터 저장: 쟁점 {len(out)}개")
+        items = [{"date": f"{int(d[5:7])}월 {int(d[8:10])}일", "headline": a.get("headline", ""),
+                  "common_facts": a.get("common_facts", [])} for d, a in sorted(days.items())]
+        try:
+            res = ai.progress(i["title"], items)
+        except Exception as e:
+            print(f"  ! 경과 요약 실패 [{i['title']}]: {e}")
+            continue
+        i["progress"] = {"overview": res.get("overview", ""), "updated_at": now_iso(), "days": sorted(days)}
+        n += 1
+        time.sleep(config.SLEEP_BETWEEN_AI_CALLS)
+    if n:
+        print(f"  경과 요약 {n}건 갱신")
 
 
 def prune(videos, issues):
-    cut = datetime.now(timezone.utc) - timedelta(days=config.ISSUE_KEEP_DAYS + 3)
+    cut = datetime.now(timezone.utc) - timedelta(days=cfg("ARCHIVE_DAYS", 180) + 3)
     for iid in [k for k, i in issues.items() if parse_iso(i["updated_at"]) < cut]:
         del issues[iid]
     live = {vid for i in issues.values() for vid in i["video_ids"]}
-    for vid in [k for k, v in videos.items() if parse_iso(v["published_at"]) < cut and k not in live]:
+    vcut = datetime.now(timezone.utc) - timedelta(days=10)
+    for vid in [k for k, v in videos.items() if parse_iso(v["published_at"]) < vcut and k not in live]:
         del videos[vid]
+
+
+def ping_comments():
+    """댓글 DB(Supabase 무료 프로젝트)가 오래 안 쓰여 잠들지 않도록 가볍게 한 번 조회"""
+    import json
+    import requests
+    p = config.ROOT / "docs" / "comments-config.json"
+    try:
+        c = json.loads(p.read_text(encoding="utf-8"))
+        if not c.get("SUPABASE_URL") or not c.get("SUPABASE_KEY"):
+            return
+        r = requests.get(f"{c['SUPABASE_URL'].rstrip('/')}/rest/v1/comments?select=id&limit=1",
+                         headers={"apikey": c["SUPABASE_KEY"]}, timeout=15)
+        print(f"  댓글 DB 확인: {r.status_code}")
+    except Exception as e:
+        print(f"  댓글 DB 확인 실패(무시): {e}")
 
 
 # ───────────────────────── main ─────────────────────────
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mock", action="store_true", help="네트워크 없이 예시 데이터로 실행")
-    ap.add_argument("--no-analyze", action="store_true", help="④ 비교 분석 건너뛰기")
+    ap.add_argument("--no-analyze", action="store_true", help="④⑤ AI 분석 건너뛰기")
     args = ap.parse_args()
 
     if args.mock:
         from .mock import MockYouTube, MockAI
         yt, ai = MockYouTube(), MockAI()
         config.SLEEP_BETWEEN_AI_CALLS = 0
+        config.LOOKBACK_HOURS = 24 * 4  # 예시 데이터는 여러 날치를 한 번에 수집
     else:
         ykey, gkey = os.environ.get("YOUTUBE_API_KEY"), os.environ.get("GEMINI_API_KEY")
         if not ykey or not gkey:
@@ -318,6 +391,7 @@ def main():
     videos = store.load(f["videos"], {})
     issues = store.load(f["issues"], {})
     usage = store.load(f["usage"], {})
+    migrate(issues, videos)
 
     print("① 수집")
     added = collect(yt, videos, channels)
@@ -327,15 +401,21 @@ def main():
     print("③ 쟁점 묶기")
     group(ai, videos, issues)
     if not args.no_analyze:
-        print("④ 비교 분석")
+        print("④ 날짜별 비교 분석")
         analyze(ai, videos, issues, usage)
-    print("⑤ 저장")
+        print("⑤ 경과 요약")
+        progress(ai, issues)
+    print("⑥ 저장")
     prune(videos, issues)
     store.save(f["channels"], channels)
     store.save(f["videos"], videos, pretty=False)
     store.save(f["issues"], issues, pretty=False)
     store.save(f["usage"], usage)
+
+    from .site import export
     export(videos, issues, yt.calls, mock=args.mock)
+    if not args.mock:
+        ping_comments()
 
 
 if __name__ == "__main__":
