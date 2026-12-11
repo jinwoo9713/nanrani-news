@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-11T13:04:23Z",
+ "generated_at": "2026-12-11T14:04:14Z",
  "mock": false,
  "channels": [
   {
@@ -79,9 +79,9 @@
   "progress": "당신은 며칠에 걸쳐 이어진 뉴스 쟁점의 경과를 정리하는 보조자입니다.\n아래에 날짜별로 '여러 방송사가 공통으로 전한 사실'과 그날의 한 줄 요약이 주어집니다.\n\n[쟁점]\n{issue_title}\n\n[할 일]\noverview: 처음부터 가장 최근까지 이 쟁점이 어떻게 진행되었는지 3~4문장으로 시간 순서대로 정리하세요.\n\n[규칙]\n- 아래에 주어진 공통 사실만 사용하세요. 주어지지 않은 정보, 배경지식, 전망을 덧붙이지 마세요.\n- 어느 쪽이 옳은지, 무엇이 중요한지 평가하지 마세요.\n- 평가·감정이 담긴 단어를 쓰지 마세요.\n- 날짜는 \"12월 9일\"처럼 쓰세요.\n- 한국어로 씁니다.\n\n[출력 형식 — JSON만 출력]\n{\"overview\": \"...\"}\n"
  },
  "stats": {
-  "issues_recent": 80,
+  "issues_recent": 86,
   "issues_archive": 0,
-  "videos_tracked": 1283,
-  "youtube_api_calls_this_run": 11
+  "videos_tracked": 1333,
+  "youtube_api_calls_this_run": 10
  }
 }
