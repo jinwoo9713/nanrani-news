@@ -19,11 +19,40 @@ from . import config, store
 from .store import now_iso, parse_iso
 
 KST = ZoneInfo("Asia/Seoul")
+START = time.time()
+
+
+def out_of_time(stage):
+    """실행 시간 예산(기본 30분)을 넘으면 AI 작업을 멈추고 지금까지 결과를 저장 → 다음 실행에서 이어서"""
+    budget = cfg("RUN_TIME_BUDGET_MIN", 30) * 60
+    if time.time() - START > budget:
+        print(f"  ⏱ 실행 시간 {int((time.time() - START) // 60)}분 경과 — {stage}은(는) 다음 실행에서 이어서 합니다")
+        return True
+    return False
 
 
 def cfg(name, default):
     """예전 config.py 에 없는 새 설정은 기본값을 씀 (config.py 를 덮어쓰지 않아도 동작하도록)"""
     return getattr(config, name, default)
+
+
+CATEGORIES = ["정치", "경제", "사회", "국제·안보"]
+
+
+def clean_category(c):
+    c = (c or "").strip()
+    if c in ("국제", "안보", "외교", "국제/안보", "국제안보"):
+        c = "국제·안보"
+    return c if c in CATEGORIES else None
+
+
+def merge_keywords(new, old, cap=8):
+    out = []
+    for k in list(new or []) + list(old or []):
+        k = (k or "").strip()
+        if k and k not in out and len(k) <= 15:
+            out.append(k)
+    return out[:cap]
 
 
 def state_files(mock=False):
@@ -176,7 +205,8 @@ def group(ai, videos, issues):
             while iid in issues:
                 iid += "x"
             issues[iid] = {"id": iid, "v": 2, "title": ni.get("title", "(제목 없음)")[:60],
-                           "keywords": ni.get("keywords", [])[:8], "created_at": now_iso(),
+                           "category": clean_category(ni.get("category")), "kw_v": 3,
+                           "keywords": merge_keywords(ni.get("keywords"), []), "created_at": now_iso(),
                            "updated_at": now_iso(), "video_ids": [], "days": {}}
             temp_map[ni.get("temp_id")] = iid
             active.append(issues[iid])
@@ -260,8 +290,9 @@ def analyze(ai, videos, issues, usage):
     todo.sort(key=lambda x: (-x[0], -parse_iso(x[1]["updated_at"]).timestamp()))
 
     done = 0
+    print(f"  분석 대상 쟁점 {len(todo)}개 (이번 실행 최대 {config.MAX_ISSUES_PER_RUN}개)")
     for _, issue, jobs in todo:
-        if done >= config.MAX_ISSUES_PER_RUN:
+        if done >= config.MAX_ISSUES_PER_RUN or getattr(ai, "exhausted", False) or out_of_time("남은 분석"):
             break
         analyzed_any = False
         for day, reps, total in jobs:
@@ -287,6 +318,8 @@ def analyze(ai, videos, issues, usage):
                 "analysis": {
                     "headline": res.get("headline", ""),
                     "summary": res.get("summary", ""),
+                    "background": res.get("background", ""),
+                    "keywords": merge_keywords(res.get("keywords"), [], cap=6),
                     "common_facts": res.get("common_facts", []),
                     "partial_facts": [{"fact": p.get("fact", ""), "channels": to_ch(p.get("videos"))}
                                       for p in res.get("partial_facts", [])],
@@ -305,6 +338,7 @@ def analyze(ai, videos, issues, usage):
                 },
                 "analyzed_video_ids": [v["id"] for v in reps],
             }
+            issue["keywords"] = merge_keywords(res.get("keywords"), issue.get("keywords"))
             analyzed_any = True
             print(f"  분석 완료: {issue['title']} / {day} ({len(reps)}개 방송사, {total // 60}분)")
             time.sleep(config.SLEEP_BETWEEN_AI_CALLS)
@@ -316,13 +350,48 @@ def analyze(ai, videos, issues, usage):
         del usage[k]
 
 
+# ───────────────────────── 분야·키워드 정리 (분야가 없는 쟁점만) ─────────────────────────
+def categorize(ai, issues, videos):
+    """예전 쟁점이나 AI가 분야를 빠뜨린 쟁점을 제목·영상 제목만으로 분류 (텍스트만 사용)"""
+    todo = [i for i in issues.values() if not i.get("category") or i.get("kw_v") != 3]
+    n = 0
+    for b in range(0, len(todo), 50):
+        if getattr(ai, "exhausted", False) or out_of_time("분야 정리"):
+            return
+        batch = todo[b:b + 50]
+        payload = [{"id": i["id"], "title": i["title"], "keywords": i.get("keywords", []),
+                    "video_titles": [videos[v]["title"] for v in i["video_ids"][-5:] if v in videos]} for i in batch]
+        try:
+            res = ai.categorize(payload)
+        except Exception as e:
+            print(f"  ! 분야 분류 실패(다음 실행에서 재시도): {e}")
+            return
+        for it in res.get("items", []):
+            i = issues.get(it.get("id"))
+            if not i:
+                continue
+            cat = clean_category(it.get("category"))
+            if cat:
+                i["category"] = cat
+            if it.get("keywords"):
+                i["keywords"] = merge_keywords(it["keywords"], [])
+            i["kw_v"] = 3
+            n += 1
+        time.sleep(config.SLEEP_BETWEEN_AI_CALLS)
+    if n:
+        print(f"  분야·키워드 정리 {n}건")
+
+
 # ───────────────────────── ⑤ 경과 요약 ─────────────────────────
 def progress(ai, issues):
     """분석된 날이 2일 이상인 쟁점: 날짜별 '공통 사실'만으로 경과를 요약 (텍스트만 사용 → 한도 부담 적음)"""
     n = 0
     for i in issues.values():
-        if not i.pop("needs_progress", False):
+        if not i.get("needs_progress"):
             continue
+        if getattr(ai, "exhausted", False) or out_of_time("경과 요약"):
+            break  # needs_progress 표시는 남겨 두어 다음 실행에서 처리
+        i.pop("needs_progress", None)
         days = {d: x["analysis"] for d, x in i.get("days", {}).items() if x.get("analysis")}
         if len(days) < 2:
             continue
@@ -359,7 +428,8 @@ def ping_comments():
         c = json.loads(p.read_text(encoding="utf-8"))
         if not c.get("SUPABASE_URL") or not c.get("SUPABASE_KEY"):
             return
-        r = requests.get(f"{c['SUPABASE_URL'].rstrip('/')}/rest/v1/comments?select=id&limit=1",
+        base = re.sub(r"(/rest/v1)?/*$", "", c["SUPABASE_URL"].strip())
+        r = requests.get(f"{base}/rest/v1/comments?select=id&limit=1",
                          headers={"apikey": c["SUPABASE_KEY"]}, timeout=15)
         print(f"  댓글 DB 확인: {r.status_code}")
     except Exception as e:
@@ -401,6 +471,8 @@ def main():
     print("③ 쟁점 묶기")
     group(ai, videos, issues)
     if not args.no_analyze:
+        print("③-2 분야·키워드 정리")
+        categorize(ai, issues, videos)
         print("④ 날짜별 비교 분석")
         analyze(ai, videos, issues, usage)
         print("⑤ 경과 요약")

@@ -16,6 +16,11 @@ MOCK_ISSUES = {
     "다": {1: ["sbs", "mbn", "channela", "yonhap"]},
     "라": {0: ["mbc"]},
 }
+# 탭·더 보기 확인용 추가 가상 쟁점 (오늘, 2~4곳 보도)
+_keys = ["kbs", "mbc", "sbs", "jtbc", "yonhap", "mbn", "tvchosun", "channela", "ytn"]
+for _n in range(1, 23):
+    MOCK_ISSUES[f"E{_n:02d}"] = {0: [_keys[(_n + k * 2) % 9] for k in range(2 + _n % 3)]}
+MOCK_CATS = ["정치", "경제", "사회", "국제·안보"]
 
 
 class MockYouTube:
@@ -72,7 +77,7 @@ class MockAI:
         existing = {i["keywords"][0]: i["id"] for i in issues if i.get("keywords")}
         assigns, new, temp = [], [], {}
         for v in videos:
-            tag = next((t for t in MOCK_ISSUES if f"가상 쟁점 {t}" in v["title"]), None)
+            tag = next((t for t in MOCK_ISSUES if f"가상 쟁점 {t} —" in v["title"]), None)
             if tag is None:
                 assigns.append({"video_id": v["id"], "issue_id": None})
                 continue
@@ -81,7 +86,9 @@ class MockAI:
             else:
                 if tag not in temp:
                     temp[tag] = f"new{len(temp) + 1}"
-                    new.append({"temp_id": temp[tag], "title": f"가상 쟁점 {tag} (예시)", "keywords": [tag, "예시"]})
+                    cat = MOCK_CATS[sum(map(ord, tag)) % 4]
+                    new.append({"temp_id": temp[tag], "title": f"가상 쟁점 {tag} (예시)", "category": cat,
+                                "keywords": [f"인물{tag}", f"기관{tag}", "예시 법안", "국회 본회의"]})
                 iid = temp[tag]
             assigns.append({"video_id": v["id"], "issue_id": iid})
         return {"assignments": assigns, "new_issues": new}
@@ -91,6 +98,8 @@ class MockAI:
         half = max(1, len(L) // 2)
         return {
             "headline": f"(예시) {day}의 진행 상황 한 줄",
+            "background": "(예시) 영상에서 설명된 배경입니다. 이 일이 왜 쟁점이 되었는지, 이전에 어떤 일이 있었는지가 들어갑니다.",
+            "keywords": ["예시 인물", "예시 기관", "예시 절차"],
             "summary": f"'{issue_title}'의 {day} 보도에 대한 예시 요약입니다. 실제 AI가 영상을 보고 작성하면 이 자리에 쟁점 설명이 들어갑니다.",
             "common_facts": ["(예시) 모든 영상이 공통으로 전한 사실 1", "(예시) 모든 영상이 공통으로 전한 사실 2"],
             "partial_facts": [
@@ -109,3 +118,7 @@ class MockAI:
     def progress(self, issue_title, items):
         days = ", ".join(x["date"] for x in items)
         return {"overview": f"(예시) {days}에 걸친 경과 요약입니다. 실제로는 날짜별 공통 사실만으로 시간 순서대로 정리합니다."}
+
+    def categorize(self, items):
+        return {"items": [{"id": x["id"], "category": MOCK_CATS[sum(map(ord, x["id"])) % 4],
+                           "keywords": ["예시 인물", "예시 기관", "예시 제도"]} for x in items]}

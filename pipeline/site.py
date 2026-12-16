@@ -83,25 +83,36 @@ def build_issue(i, videos):
     day_list = [{"date": d, "coverage": days.get(d, {}), "analysis": analyses.get(d)} for d in all_days]
     prog = i.get("progress")
     return {
-        "id": i["id"], "title": i["title"], "keywords": i.get("keywords", []),
+        "id": i["id"], "title": i["title"], "keywords": i.get("keywords", []), "category": i.get("category"),
         "created_at": i["created_at"], "updated_at": i["updated_at"],
         "progress": {"overview": prog["overview"], "updated_at": prog["updated_at"]} if prog and prog.get("overview") else None,
         "days": day_list,
     }
 
 
-def index_entry(d):
-    chans, titles = [], []
+def index_entry(d, now):
+    chans, titles, latest_by_ch = [], [], {}
+    ch24, v24 = set(), 0
     for day in d["days"]:
         for ch, lst in day["coverage"].items():
             if ch not in chans:
                 chans.append(ch)
             titles += [x["title"] for x in lst]
+            for x in lst:
+                if ch not in latest_by_ch or x["published_at"] > latest_by_ch[ch]["published_at"]:
+                    latest_by_ch[ch] = x
+                if now - parse_iso(x["published_at"]) <= timedelta(hours=24):
+                    ch24.add(ch)
+                    v24 += 1
     latest = next((x["analysis"] for x in reversed(d["days"]) if x["analysis"]), None)
     snippet = (d["progress"] or {}).get("overview") or (latest or {}).get("summary") or ""
-    return {"id": d["id"], "t": d["title"], "k": d["keywords"], "c": d["created_at"], "u": d["updated_at"],
+    return {"id": d["id"], "t": d["title"], "k": d["keywords"][:6], "cat": d.get("category") or "",
+            "c": d["created_at"], "u": d["updated_at"],
             "ch": chans, "n": sum(1 for x in d["days"] if x["coverage"]), "a": bool(latest),
-            "s": short(snippet, 140), "vt": short(" / ".join(titles), 400)}
+            "h24": len(ch24), "v24": v24,
+            # 카드 썸네일은 화면에서 이 중 하나를 무작위로 고름 (특정 방송사가 대표가 되지 않도록)
+            "th": [x["id"] for x in latest_by_ch.values()][:9],
+            "s": short(snippet, 220), "vt": short(" / ".join(titles), 400)}
 
 
 def export(videos, issues, yt_calls, mock=False):
@@ -123,7 +134,7 @@ def export(videos, issues, yt_calls, mock=False):
             continue
         keep.add(i["id"])
         write_if_changed(DATA / "issues" / f"{i['id']}.json", json.dumps(d, ensure_ascii=False))
-        e = index_entry(d)
+        e = index_entry(d, now)
         (recent if parse_iso(i["updated_at"]) >= recent_cut else archive).append(e)
 
         latest = next((x["analysis"] for x in reversed(d["days"]) if x["analysis"]), None)
@@ -145,6 +156,12 @@ def export(videos, issues, yt_calls, mock=False):
     if old.exists():
         old.unlink()
 
+    # HOT: 최근 24시간 동안 보도한 방송사 수가 많은 순 (조회수·인기 지표는 쓰지 않음)
+    hot_n, hot_min = cfg("HOT_COUNT", 3), cfg("HOT_MIN_CHANNELS", 3)
+    ranked = [e for e in recent if e["h24"] >= hot_min]
+    ranked = sorted(ranked, key=lambda e: (-e["h24"], -e["v24"], -parse_iso(e["u"]).timestamp()))
+    for r, e in enumerate(ranked[:hot_n], 1):
+        e["hot"] = r
     recent.sort(key=lambda x: x["u"], reverse=True)
     archive.sort(key=lambda x: x["u"], reverse=True)
     store.save(DATA / "index-recent.json", recent, pretty=False)
@@ -160,7 +177,8 @@ def export(videos, issues, yt_calls, mock=False):
             url=(site_url + ("" if fname == "index.html" else fname)) if site_url else "",
             site_name=site_name, site_url=site_url))
 
-    prompts = {k: (config.PROMPT_DIR / f"{k}.txt").read_text(encoding="utf-8") for k in ("group", "analyze", "progress")}
+    from .ai import _prompt, _read
+    prompts = {k: _prompt(k) for k in ("group", "analyze", "progress", "categorize")}
     meta = {
         "generated_at": now_iso(),
         "mock": mock,
@@ -175,7 +193,11 @@ def export(videos, issues, yt_calls, mock=False):
             "recent_days": cfg("RECENT_DAYS", 14),
             "archive_days": cfg("ARCHIVE_DAYS", 180),
             "analyze_interval_hours": cfg("ANALYZE_INTERVAL_HOURS", 12),
+            "hot_count": hot_n,
+            "hot_min_channels": hot_min,
         },
+        "categories": ["정치", "경제", "사회", "국제·안보"],
+        "category_rules": _read("category_rules"),
         "prompts": prompts,
         "stats": {"issues_recent": len(recent), "issues_archive": len(archive),
                   "videos_tracked": len(videos), "youtube_api_calls_this_run": yt_calls},

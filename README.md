@@ -8,25 +8,24 @@
 
 ---
 
-## 🔄 이번 업데이트 적용하기 (v2, 이미 사이트를 운영 중인 경우)
+## 🔄 이번 업데이트 적용하기 (v3)
 
-**새로 생긴 것**: 소개 페이지 + 의견(댓글)란 · 검색 · 쟁점별 공유 미리보기 · 며칠씩 이어지는 쟁점의 날짜별 타임라인과 경과 요약 · 같은 쟁점은 12시간에 한 번 분석
+**새로 생긴 것**: 🔥 HOT·분야(정치/경제/사회/국제·안보)·이번 주 탭 · 20개씩 더 보기 · 첫 화면 키워드(누르면 검색) · 검색 자동완성(초성 가능) · 영상 썸네일 · 배경 설명 · 방송사 골라 비교 · 휴대폰 기본 공유창 · 다크모드 · 글씨 크기 조절 · 갱신 시각 표시 · 휴대폰 화면 정리
 
 1. 저장소 첫 화면 → **Add file → Upload files**
-2. 받은 `업데이트` 압축 파일을 풀고, **안에 있는 것을 전부** 끌어다 놓기 → Commit
-   - 같은 이름의 파일은 새 파일로 바뀝니다. 진우 씨가 고친 적 있는 `pipeline/config.py`(채널 주소)와 `docs/config.js`(사이트 이름)는 **이 압축에 들어 있지 않으니** 그대로 유지됩니다.
-   - `.github`, `.nojekyll`처럼 점으로 시작하는 항목이 숨겨져 안 보이면, 탐색기에서 숨김 파일 보기를 켜고 함께 올리세요.
+2. 받은 압축을 풀고, `naranhi-update-v3` 폴더 **안에 있는 것을 전부** 끌어다 놓기 → Commit
+   - `pipeline/config.py`(채널 주소), `docs/config.js`(사이트 이름), `docs/comments-config.json`(의견란 연결 정보)은 **압축에 넣지 않았으니** 그대로 유지됩니다.
 3. **Actions → 뉴스 수집·분석 → Run workflow** 로 한 번 실행
-   - 첫 실행 때 기존 쟁점과 분석이 새 형식으로 자동으로 옮겨집니다. 끝나기 전까지는 첫 화면이 비어 보일 수 있어요.
-4. 아래 **‘의견(댓글) 켜기’** 를 따라 Supabase를 연결하면 소개 페이지에 의견란이 생깁니다.
+   - 첫 실행 때 기존 쟁점의 **분야와 키워드를 AI가 한꺼번에 정리**합니다(영상이 아니라 제목만 보기 때문에 한도 부담은 거의 없음).
+   - 실행이 끝나기 전에는 탭 숫자가 0이거나 분야가 비어 보일 수 있어요.
+4. 사이트에서 **Ctrl + F5** (휴대폰은 새로고침 두어 번)
 
-> 선택: `pipeline/config.py`를 열어 아래 줄을 ‘수집 규칙’ 부분에 추가하면 설정을 바꿀 수 있습니다. 추가하지 않으면 괄호 안 기본값으로 동작합니다.
+> 선택: `pipeline/config.py` 의 ‘AI 사용 한도’ 부분에 아래 두 줄을 넣으면 HOT 기준을 바꿀 수 있습니다. 넣지 않으면 괄호 안 기본값으로 동작합니다.
 > ```python
-> RECENT_DAYS = 14              # 첫 화면에 보여줄 기간 (기본 14)
-> ARCHIVE_DAYS = 180            # 검색으로 찾을 수 있는 보관 기간 (기본 180)
-> ANALYZE_INTERVAL_HOURS = 12   # 같은 쟁점을 다시 분석하는 간격 (기본 12)
+> HOT_COUNT = 3              # HOT 탭에 올릴 쟁점 수 (기본 3)
+> HOT_MIN_CHANNELS = 3       # 최근 24시간 동안 최소 몇 곳이 보도해야 HOT 후보가 되는지 (기본 3)
 > ```
-> 그리고 기존 `ISSUE_ACTIVE_DAYS = 5` 를 `7` 로 바꾸면 일주일 넘게 이어지는 쟁점도 하나로 묶이기 쉬워집니다.
+> 자동 수집 시각을 바꿨다면 `docs/config.js` 에 `UPDATE_UTC_HOURS: [0, 6, 12, 18], UPDATE_UTC_MINUTE: 17,` 처럼 cron 과 같은 값을 넣어야 ‘다음 갱신 시각’이 맞게 나옵니다.
 
 ---
 
@@ -47,7 +46,7 @@
 | 폴더/파일 | 역할 |
 |---|---|
 | `pipeline/config.py` | 방송사 목록, 수집 규칙, AI 사용 한도 |
-| `pipeline/prompts/` | AI 지시문 3개(묶기·비교·경과). 바꾸면 ‘운영 원칙’ 페이지에 자동 반영 |
+| `pipeline/prompts/` | AI 지시문(묶기·비교·경과·분야 정리)과 공통 규칙(`category_rules.txt` 분야 기준, `keyword_rules.txt` 키워드 기준). 바꾸면 ‘운영 원칙’ 페이지에 자동 반영 |
 | `pipeline/templates/page.html` | 모든 페이지의 틀 (공유 미리보기 태그 포함) |
 | `docs/config.js` | 사이트 이름·소개 문구 |
 | `docs/comments-config.json` | 의견란(Supabase) 연결 정보 |
@@ -129,6 +128,8 @@
 | 수집 주기 | `.github/workflows/update.yml`의 `cron` + `docs/config.js`의 `UPDATE_INTERVAL_TEXT` |
 | 재분석 간격 | `pipeline/config.py`의 `ANALYZE_INTERVAL_HOURS` |
 | AI 판단 기준 | `pipeline/prompts/*.txt` |
+| 분야 목록·기준 | `pipeline/prompts/category_rules.txt` (분야 이름을 바꾸면 `pipeline/run.py`·`pipeline/site.py`의 목록도 함께) |
+| HOT 기준 | `pipeline/config.py`의 `HOT_COUNT`, `HOT_MIN_CHANNELS` |
 | 소개 페이지 문구 | `docs/app.js`의 `renderAboutPage` 부분 |
 | 사이트 이름 | `docs/config.js`의 `SITE_NAME` (+ `docs/og.png`) |
 | AI 모델 | Settings → Secrets and variables → Actions → **Variables** 에 `GEMINI_MODEL` |

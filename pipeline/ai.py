@@ -5,8 +5,16 @@ import time
 from . import config
 
 
+def _read(name: str) -> str:
+    return (config.PROMPT_DIR / f"{name}.txt").read_text(encoding="utf-8").strip()
+
+
 def _prompt(name: str) -> str:
-    return (config.PROMPT_DIR / f"{name}.txt").read_text(encoding="utf-8")
+    """지시문 읽기. {category_rules}, {keyword_rules} 는 공통 규칙 파일 내용으로 바꿔 넣음"""
+    text = _read(name)
+    for inc in ("category_rules", "keyword_rules"):
+        text = text.replace("{" + inc + "}", _read(inc))
+    return text
 
 
 def _parse_json(text: str):
@@ -23,7 +31,9 @@ class Gemini:
         from google import genai  # 실제 실행 때만 필요
         from google.genai import types
         self.types = types
-        self.client = genai.Client(api_key=api_key)
+        # 응답이 4분 넘게 없으면 끊고 다음으로 (기본값은 '무한 대기'라 실행 전체가 멈출 수 있음)
+        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=240_000))
+        self.exhausted = False  # 한도 초과가 계속되면 이번 실행에서는 AI 호출을 멈춤
         self.model = model
 
     def _call(self, contents, media_low=False):
@@ -33,17 +43,24 @@ class Gemini:
             temperature=0.2,
             media_resolution=t.MediaResolution.MEDIA_RESOLUTION_LOW if media_low else None,
         )
+        if self.exhausted:
+            raise RuntimeError("이번 실행에서는 Gemini 한도 초과로 호출을 멈춤")
         delay = 30
-        for attempt in range(4):
+        for attempt in range(3):
             try:
+                t0 = time.time()
                 resp = self.client.models.generate_content(model=self.model, contents=contents, config=cfg)
+                print(f"    · Gemini 응답 {time.time() - t0:.0f}초")
                 return _parse_json(resp.text)
             except json.JSONDecodeError:
-                if attempt == 3:
+                if attempt == 2:
                     raise
-            except Exception as e:  # 429(한도 초과)·5xx 는 기다렸다 재시도
+            except Exception as e:  # 429(한도 초과)·5xx 는 잠깐 기다렸다 재시도
                 code = getattr(e, "code", None)
-                if code not in (429, 500, 502, 503, 504) or attempt == 3:
+                if code not in (429, 500, 502, 503, 504) or attempt == 2:
+                    if code == 429:
+                        self.exhausted = True
+                        print("  ! Gemini 한도 초과가 계속됨 — 남은 분석은 다음 실행으로 미룸")
                     raise
                 print(f"  · Gemini {code}, {delay}초 후 재시도")
                 time.sleep(delay)
@@ -73,4 +90,9 @@ class Gemini:
         """day_items: [{"date", "headline", "common_facts"}] — 텍스트만, 영상 없음"""
         text = (_prompt("progress").replace("{issue_title}", issue_title)
                 + "\n\n[날짜별 공통 사실]\n" + json.dumps(day_items, ensure_ascii=False))
+        return self._call(text)
+
+    def categorize(self, issues):
+        """issues: [{"id","title","keywords","video_titles"}] — 기존 쟁점 분야·키워드 일괄 정리 (텍스트만)"""
+        text = _prompt("categorize") + "\n\n[입력]\n" + json.dumps(issues, ensure_ascii=False)
         return self._call(text)

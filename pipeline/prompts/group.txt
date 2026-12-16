@@ -24,9 +24,13 @@
 - 특정 방송사 제목의 표현을 그대로 가져오지 마세요.
 - 30자 이내.
 
+{category_rules}
+
+{keyword_rules}
+
 [출력 형식 — JSON만 출력]
 {
   "assignments": [ {"video_id": "...", "issue_id": "기존id 또는 new1 또는 null"} ],
-  "new_issues":  [ {"temp_id": "new1", "title": "...", "keywords": ["...", "..."]} ]
+  "new_issues":  [ {"temp_id": "new1", "title": "...", "category": "정치", "keywords": ["...", "..."]} ]
 }
 모든 영상에 대해 assignments 항목이 하나씩 있어야 합니다.
