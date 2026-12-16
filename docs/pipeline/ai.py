@@ -1,0 +1,89 @@
+"""Gemini 호출부. 쟁점 묶기(텍스트)와 영상 비교 분석(YouTube URL) 두 가지."""
+import json
+import time
+
+from . import config
+
+
+def _read(name: str) -> str:
+    return (config.PROMPT_DIR / f"{name}.txt").read_text(encoding="utf-8").strip()
+
+
+def _prompt(name: str) -> str:
+    """지시문 읽기. {category_rules}, {keyword_rules} 는 공통 규칙 파일 내용으로 바꿔 넣음"""
+    text = _read(name)
+    for inc in ("category_rules", "keyword_rules"):
+        text = text.replace("{" + inc + "}", _read(inc))
+    return text
+
+
+def _parse_json(text: str):
+    text = (text or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text[text.find("{"):]
+    start, end = text.find("{"), text.rfind("}")
+    return json.loads(text[start:end + 1])
+
+
+class Gemini:
+    def __init__(self, api_key: str, model: str = config.GEMINI_MODEL):
+        from google import genai  # 실제 실행 때만 필요
+        from google.genai import types
+        self.types = types
+        self.client = genai.Client(api_key=api_key)
+        self.model = model
+
+    def _call(self, contents, media_low=False):
+        t = self.types
+        cfg = t.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.2,
+            media_resolution=t.MediaResolution.MEDIA_RESOLUTION_LOW if media_low else None,
+        )
+        delay = 30
+        for attempt in range(4):
+            try:
+                resp = self.client.models.generate_content(model=self.model, contents=contents, config=cfg)
+                return _parse_json(resp.text)
+            except json.JSONDecodeError:
+                if attempt == 3:
+                    raise
+            except Exception as e:  # 429(한도 초과)·5xx 는 기다렸다 재시도
+                code = getattr(e, "code", None)
+                if code not in (429, 500, 502, 503, 504) or attempt == 3:
+                    raise
+                print(f"  · Gemini {code}, {delay}초 후 재시도")
+                time.sleep(delay)
+                delay *= 2
+        raise RuntimeError("Gemini 응답을 받지 못했습니다")
+
+    def group(self, videos, issues):
+        payload = {
+            "existing_issues": [{"id": i["id"], "title": i["title"], "keywords": i.get("keywords", []),
+                                 "latest": i.get("_latest", "")} for i in issues],
+            "new_videos": [{"video_id": v["id"], "title": v["title"], "description": v["description"][:200]} for v in videos],
+        }
+        text = _prompt("group") + "\n\n[입력]\n" + json.dumps(payload, ensure_ascii=False)
+        return self._call(text)
+
+    def analyze(self, issue_title, labeled_videos, day=""):
+        """labeled_videos: [(label, title, video_id)] — 방송사 이름은 넘기지 않음"""
+        t = self.types
+        text = _prompt("analyze").replace("{issue_title}", issue_title).replace("{day}", day)
+        parts = [t.Part(text=text)]
+        for label, title, vid in labeled_videos:
+            parts.append(t.Part(text=f"\n[영상 {label}] 제목: {title}"))
+            parts.append(t.Part(file_data=t.FileData(file_uri=f"https://www.youtube.com/watch?v={vid}")))
+        return self._call(t.Content(role="user", parts=parts), media_low=True)
+
+    def progress(self, issue_title, day_items):
+        """day_items: [{"date", "headline", "common_facts"}] — 텍스트만, 영상 없음"""
+        text = (_prompt("progress").replace("{issue_title}", issue_title)
+                + "\n\n[날짜별 공통 사실]\n" + json.dumps(day_items, ensure_ascii=False))
+        return self._call(text)
+
+    def categorize(self, issues):
+        """issues: [{"id","title","keywords","video_titles"}] — 기존 쟁점 분야·키워드 일괄 정리 (텍스트만)"""
+        text = _prompt("categorize") + "\n\n[입력]\n" + json.dumps(issues, ensure_ascii=False)
+        return self._call(text)
