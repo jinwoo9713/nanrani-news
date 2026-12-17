@@ -254,11 +254,13 @@ def day_representatives(issue, videos, day):
         if v["channel"] not in by_ch or v["published_at"] > by_ch[v["channel"]]["published_at"]:
             by_ch[v["channel"]] = v
     picked, total = [], 0
+    cap = cfg("VIDEO_MAX_SEC", 180)  # AI는 각 영상의 앞부분만 봄
     for v in sorted(by_ch.values(), key=lambda x: x["duration_sec"]):
-        if total + v["duration_sec"] > config.MAX_REQUEST_VIDEO_SEC or len(picked) >= 10:
+        sec = min(v["duration_sec"], cap)
+        if total + sec > config.MAX_REQUEST_VIDEO_SEC or len(picked) >= 10:
             continue
         picked.append(v)
-        total += v["duration_sec"]
+        total += sec
     return picked, total
 
 
@@ -434,8 +436,9 @@ def ping_comments():
         if not c.get("SUPABASE_URL") or not c.get("SUPABASE_KEY"):
             return
         base = re.sub(r"(/rest/v1)?/*$", "", c["SUPABASE_URL"].strip())
-        r = requests.get(f"{base}/rest/v1/comments?select=id&limit=1",
-                         headers={"apikey": c["SUPABASE_KEY"]}, timeout=15)
+        # 의견함은 비공개라 읽을 수 없으므로, 내용이 없는 ping 함수를 불러 DB를 깨움 (supabase/private-feedback.sql)
+        r = requests.post(f"{base}/rest/v1/rpc/ping", json={},
+                          headers={"apikey": c["SUPABASE_KEY"], "Content-Type": "application/json"}, timeout=15)
         print(f"  댓글 DB 확인: {r.status_code}")
     except Exception as e:
         print(f"  댓글 DB 확인 실패(무시): {e}")

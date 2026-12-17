@@ -109,10 +109,14 @@
 
   // ───────── 시청 분포 ─────────
   function renderBalance() {
-    const el = $("#balance");
+    // 첫 화면에서는 대표 영역 아래 자리(#balance-slot)에, 기록이 있을 때만 보여줌
+    const slot = $("#balance-slot");
+    if (slot) $("#balance").innerHTML = "";
+    const el = slot || $("#balance");
     if (PAGE === "about" || PAGE === "principles") { el.innerHTML = ""; return; }
     const views = store.get("views", {});
     const total = Object.values(views).reduce((a, b) => a + b, 0);
+    if (!total && slot) { el.innerHTML = ""; return; }
     if (!total) {
       el.innerHTML = `<div class="balance-card"><span class="balance-label">내가 열어본 방송사</span><span class="balance-note">영상을 열어보면 어느 방송사 영상을 주로 봤는지 여기에 쌓입니다. (이 브라우저에만 저장)</span></div>`;
       return;
@@ -278,8 +282,17 @@
     let shown = PAGE_N;
 
     app.innerHTML = `
-      <div class="page-head"><h1>${esc(CFG.SITE_TAGLINE || "쟁점 목록")}</h1>
-        <p class="upd-line">${updateLine()}</p></div>
+      <section class="hero" aria-label="사이트 소개">
+        <div class="hero-mark" aria-hidden="true"><i></i><i></i></div>
+        <div class="hero-text">
+          <h1>${esc(CFG.SITE_NAME || "나란히 뉴스")}</h1>
+          <p class="hero-tag">${esc(CFG.SITE_TAGLINE || "같은 쟁점, 여러 방송사의 보도를 나란히")}</p>
+        </div>
+        <div class="hero-cells" aria-hidden="true">${[1, 1, 0, 1, 1, 0, 1, 0, 1].map((on, k) => `<span class="${on ? "on" : ""}" style="--d:${k * 70}ms"></span>`).join("")}</div>
+        <p class="hero-cap">판단은 읽는 사람의 몫입니다 <a href="about.html">이 사이트에 대해 →</a></p>
+      </section>
+      <p class="upd-line">${updateLine()}</p>
+      <div id="balance-slot" class="balance-slot"></div>
       <form class="search" role="search" id="search-form" autocomplete="off">
         <div class="search-wrap">
           <input type="search" id="q" placeholder="쟁점·인물·기관 검색 (초성도 가능: ㅈㅎㄷ)" value="${esc(q0)}" aria-label="검색어">
@@ -293,6 +306,7 @@
       <div class="more-wrap"><button class="btn secondary" id="more" hidden>더 보기</button></div>
       <p class="section-note list-foot" id="list-foot"></p>`;
 
+    renderBalance();
     const showSingle = $("#show-single");
     showSingle.checked = store.get("showSingle", false);
     const base = () => RECENT.filter((e) => showSingle.checked || e.ch.length >= 2);
@@ -615,19 +629,20 @@
           <li>며칠씩 이어지는 쟁점은 ‘지금까지의 경과’에서 날짜를 눌러 그날의 보도를 볼 수 있습니다.</li>
         </ul></section>
 
-      <section class="section" id="comments"><h2>의견 남기기</h2>
-        <p class="section-note">사이트의 좋은 점, 아쉬운 점, 고칠 점을 자유롭게 남겨 주세요. 로그인 없이 쓸 수 있으며 최신순으로 보입니다. 욕설·비방·개인정보가 담긴 글이나 사이트와 관계없는 광고는 삭제될 수 있습니다.</p>
+      <section class="section" id="comments"><h2>의견 보내기</h2>
+        <p class="section-note">사이트의 좋은 점, 아쉬운 점, 고칠 점을 알려 주세요. 로그인 없이 보낼 수 있고, 운영자에게만 전달됩니다.</p>
         <div id="comment-box"></div>
       </section>
     </div>`;
     initComments($("#comment-box"));
   }
 
+  // 비공개 의견함: 방문자는 보내기만 하고, 내용은 운영자만 Supabase 관리 화면에서 읽음
   async function initComments(box) {
     let C = {};
     try { C = await getJSON("comments-config.json"); } catch { /* 설정 없음 */ }
     if (!C.SUPABASE_URL || !C.SUPABASE_KEY) {
-      box.innerHTML = `<p class="empty" style="padding:24px 0">댓글 기능을 준비하고 있습니다.</p>`;
+      box.innerHTML = `<p class="empty" style="padding:24px 0">의견함을 준비하고 있습니다.</p>`;
       return;
     }
     const API = `${C.SUPABASE_URL.trim().replace(/(\/rest\/v1)?\/*$/, "")}/rest/v1/comments`; // 주소 끝의 /rest/v1 은 자동으로 정리
@@ -636,41 +651,31 @@
     box.innerHTML = `
       <form class="c-form" id="c-form" novalidate>
         <div class="c-row">
-          <input id="c-nick" maxlength="20" placeholder="닉네임 (선택)" autocomplete="nickname">
+          <input id="c-nick" maxlength="20" placeholder="이름 또는 닉네임 (선택)" autocomplete="nickname">
           <select id="c-kind" aria-label="의견 종류">${KINDS.map((k) => `<option>${k}</option>`).join("")}</select>
         </div>
-        <textarea id="c-body" maxlength="500" rows="4" placeholder="의견을 적어 주세요 (500자 이내)" required></textarea>
+        <textarea id="c-body" maxlength="500" rows="5" placeholder="사이트에 대한 의견을 자유롭게 적어 주세요 (500자 이내)" required></textarea>
         <input id="c-hp" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true" placeholder="비워 두세요">
-        <div class="c-actions"><span id="c-len" class="section-note">0 / 500</span><span id="c-msg" class="c-msg" role="status"></span><button class="btn" type="submit" id="c-submit">등록</button></div>
+        <div class="c-actions"><span id="c-len" class="section-note">0 / 500</span><span id="c-msg" class="c-msg" role="status"></span><button class="btn" type="submit" id="c-submit">보내기</button></div>
       </form>
-      <ul class="c-list" id="c-list"></ul>
-      <div class="row-actions"><button class="btn secondary" id="c-more" hidden>더 보기</button></div>`;
-    const list = $("#c-list"), more = $("#c-more"), msg = $("#c-msg");
-    let offset = 0;
-    const PAGE_N = 20;
-    const item = (c) => `<li class="c-item"><div class="c-head"><b>${esc(c.nickname || "익명")}</b><span class="chip">${esc(c.kind)}</span><span class="c-time">${esc(fmt(c.created_at))}</span></div><p>${esc(c.body)}</p></li>`;
-    async function load(reset) {
-      if (reset) { offset = 0; list.innerHTML = ""; }
-      try {
-        const r = await fetch(`${API}?select=id,created_at,nickname,kind,body&order=created_at.desc&limit=${PAGE_N}&offset=${offset}`, { headers: H });
-        if (!r.ok) throw new Error(r.status);
-        const rows = await r.json();
-        list.insertAdjacentHTML("beforeend", rows.map(item).join(""));
-        if (!offset && !rows.length) list.innerHTML = `<li class="c-empty">아직 의견이 없습니다. 첫 의견을 남겨 주세요.</li>`;
-        offset += rows.length;
-        more.hidden = rows.length < PAGE_N;
-      } catch { list.innerHTML = `<li class="c-empty">댓글을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</li>`; }
-    }
-    more.onclick = () => load(false);
+      <div class="c-privacy">
+        <b>🔒 비공개로 전달됩니다</b>
+        <ul>
+          <li>보낸 의견은 다른 방문자에게 보이지 않고 운영자만 읽습니다.</li>
+          <li>의견함에 저장되는 내용은 닉네임(선택)·의견 종류·내용·보낸 시각입니다. 이메일·전화번호 같은 개인정보는 적지 말아 주세요.</li>
+          <li>받은 의견은 사이트 개선에만 쓰며, 반영한 내용은 운영 원칙 페이지 등에 정리해 알립니다.</li>
+        </ul>
+      </div>`;
+    const msg = $("#c-msg");
     $("#c-body").oninput = (e) => { $("#c-len").textContent = `${e.target.value.length} / 500`; };
     $("#c-form").onsubmit = async (e) => {
       e.preventDefault();
       msg.textContent = "";
       const body = $("#c-body").value.trim();
       if (body.length < 2) { msg.textContent = "내용을 두 글자 이상 적어 주세요."; return; }
-      if ($("#c-hp").value) { $("#c-form").reset(); return; } // 자동 등록 봇
+      if ($("#c-hp").value) { $("#c-form").reset(); msg.textContent = "전달되었습니다. 고맙습니다!"; return; } // 자동 등록 봇
       const last = store.get("lastComment", 0);
-      if (Date.now() - last < 60_000) { msg.textContent = "1분 뒤에 다시 등록할 수 있습니다."; return; }
+      if (Date.now() - last < 60_000) { msg.textContent = "1분 뒤에 다시 보낼 수 있습니다."; return; }
       $("#c-submit").disabled = true;
       try {
         const r = await fetch(API, {
@@ -681,13 +686,11 @@
         if (!r.ok) throw new Error(await r.text());
         store.set("lastComment", Date.now());
         $("#c-form").reset(); $("#c-len").textContent = "0 / 500";
-        msg.textContent = "등록되었습니다. 감사합니다!";
-        load(true);
+        msg.textContent = "전달되었습니다. 고맙습니다!";
       } catch (err) {
-        msg.textContent = String(err.message || "").includes("잠시 후") ? "지금 의견이 몰리고 있습니다. 잠시 후 다시 시도해 주세요." : "등록하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        msg.textContent = String(err.message || "").includes("잠시 후") ? "지금 의견이 몰리고 있습니다. 잠시 후 다시 시도해 주세요." : "보내지 못했습니다. 잠시 후 다시 시도해 주세요.";
       } finally { $("#c-submit").disabled = false; }
     };
-    load(true);
   }
 
 
@@ -711,7 +714,7 @@
         <ol>
           <li><b>쟁점 묶기</b> — AI가 영상 제목과 설명만 보고 공적 쟁점인지 판단하고, 같은 구체적 사안을 다룬 영상끼리 묶습니다. 같은 사안의 후속 전개(예: 파업 예고 → 협상 → 합의)는 한 쟁점으로 이어 붙이되, 같은 사안인지 확실하지 않으면 합치지 않도록 지시했습니다.</li>
           <li><b>분야와 키워드</b> — 쟁점을 묶을 때 분야(${cats.map(esc).join(" / ")}) 하나와 검색용 키워드를 함께 정합니다. 키워드는 인물·기관·법안·절차 같은 고유한 이름만 쓰고, 평가가 담긴 말이나 특정 진영의 용어는 쓰지 않도록 지시했습니다.</li>
-          <li><b>날짜별 블라인드 비교</b> — 날짜(한국 시간)마다 방송사별 그날의 최신 영상 1개씩을 AI에게 보여줍니다. 이때 방송사 이름은 ‘영상 A, B…’로 가리고, 제목에 붙은 방송사·프로그램 이름도 지웁니다. 같은 쟁점은 ${R.analyze_interval_hours}시간에 한 번만 다시 분석합니다.</li>
+          <li><b>날짜별 블라인드 비교</b> — 날짜(한국 시간)마다 방송사별 그날의 최신 영상 1개씩을 AI에게 보여줍니다. 이때 방송사 이름은 ‘영상 A, B…’로 가리고, 제목에 붙은 방송사·프로그램 이름도 지웁니다. 무료로 운영하기 위해 AI는 각 영상의 앞 ${Math.round((R.video_max_sec || 180) / 60)}분까지만, 화면은 ${R.video_frame_every_sec || 5}초에 한 장씩 봅니다(음성은 전부 듣습니다). 같은 쟁점은 ${R.analyze_interval_hours}시간에 한 번만 다시 분석합니다.</li>
           <li><b>분리 정리</b> — 요약(공통 사실만) / 배경(영상에서 설명된 내용만) / 공통 사실 / 일부만 다룬 사실 / 해석이 갈린 지점을 나눠 적게 합니다. 어느 쪽이 옳은지는 판정하지 않습니다.</li>
           <li><b>경과 요약</b> — 이틀 이상 이어진 쟁점은 날짜별 <b>공통 사실만</b>으로 경과를 정리합니다. 해석이 갈린 내용은 경과 요약에 쓰지 않고 날짜별 비교에서만 보여줍니다.</li>
         </ol>
@@ -731,13 +734,15 @@
           <li><b>방송사 순서를 고정하지 않습니다.</b> 매번 무작위로 섞고, 첫 화면 카드의 썸네일도 여러 방송사 영상 중 무작위로 고릅니다.</li>
           <li><b>특정 방송사만 골라 보는 기능은 두지 않습니다.</b> 대신 2~3곳을 골라 ‘나란히 비교’하는 기능을 두었고, 고르지 않은 방송사의 보도도 늘 함께 보입니다.</li>
           <li><b>정당을 연상시키는 색을 쓰지 않습니다.</b> 화면은 무채색으로만 구성했습니다.</li>
-          <li><b>조회수·인기순으로 줄 세우지 않습니다.</b> 쟁점은 최근 갱신순, HOT은 보도한 방송사 수, 의견은 최신순이며 추천·비추천 기능을 두지 않습니다.</li>
+          <li><b>조회수·인기순으로 줄 세우지 않습니다.</b> 쟁점은 최근 갱신순, HOT은 보도한 방송사 수로 정하며 추천·비추천 기능을 두지 않습니다.</li>
+          <li><b>공개 댓글창을 두지 않습니다.</b> 정치 쟁점의 공개 댓글은 진영 싸움으로 흐르기 쉬워, 의견은 운영자에게만 전달되는 비공개 의견함으로 받습니다.</li>
         </ul></section>
 
       <section class="section"><h2>한계</h2>
         <ul>
           <li>AI 요약은 틀릴 수 있습니다. 판단의 근거는 반드시 원본 영상으로 확인해 주세요.</li>
           <li>방송사 이름을 가려도 영상 속 로고·앵커를 통해 AI가 방송사를 짐작할 가능성은 남아 있습니다.</li>
+          <li>AI가 영상의 앞부분만 보기 때문에, 긴 영상의 뒷부분 내용은 비교에 반영되지 않을 수 있습니다.</li>
           <li>유튜브에 올라오지 않은 보도, 수집 기간 밖의 보도는 반영되지 않습니다. ‘수집된 영상 없음’이 ‘보도하지 않음’을 뜻하지는 않습니다.</li>
           <li>한 번의 비교에 넣을 수 있는 영상 길이에 한도가 있어, 일부 방송사가 비교에서 빠질 수 있습니다. 빠진 경우 쟁점 페이지에 표시합니다.</li>
           <li>쟁점 묶기와 분야 분류가 잘못될 수 있습니다.</li>
@@ -751,7 +756,7 @@
         ${META.prompts.categorize ? `<details><summary>④ 분야·키워드 정리 지시문 (분야가 비어 있는 쟁점에만 사용)</summary><pre>${esc(META.prompts.categorize)}</pre></details>` : ""}</section>
 
       <section class="section"><h2>의견</h2>
-        <p>불공정해 보이는 요약, 잘못 묶이거나 분류된 쟁점, 빠진 관점이 있다면 <a href="about.html#comments">소개 페이지의 의견란</a>에 남겨 주세요.</p></section>
+        <p>불공정해 보이는 요약, 잘못 묶이거나 분류된 쟁점, 빠진 관점이 있다면 <a href="about.html#comments">소개 페이지의 의견함</a>으로 보내 주세요. 운영자에게만 전달됩니다.</p></section>
     </div>`;
     if (location.hash === "#hot") $("#hot").scrollIntoView();
   }

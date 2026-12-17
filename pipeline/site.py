@@ -193,6 +193,8 @@ def export(videos, issues, yt_calls, mock=False):
             "recent_days": cfg("RECENT_DAYS", 14),
             "archive_days": cfg("ARCHIVE_DAYS", 180),
             "analyze_interval_hours": cfg("ANALYZE_INTERVAL_HOURS", 12),
+            "video_max_sec": cfg("VIDEO_MAX_SEC", 180),
+            "video_frame_every_sec": round(1 / cfg("VIDEO_FPS", 0.2)),
             "hot_count": hot_n,
             "hot_min_channels": hot_min,
         },

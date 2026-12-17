@@ -83,7 +83,12 @@ class Gemini:
         parts = [t.Part(text=text)]
         for label, title, vid in labeled_videos:
             parts.append(t.Part(text=f"\n[영상 {label}] 제목: {title}"))
-            parts.append(t.Part(file_data=t.FileData(file_uri=f"https://www.youtube.com/watch?v={vid}")))
+            # 비용·한도 절약: 화면은 5초에 한 장, 영상은 앞 3분까지만 (뉴스 리포트의 핵심은 음성이라 분석 질에 큰 차이 없음)
+            parts.append(t.Part(
+                file_data=t.FileData(file_uri=f"https://www.youtube.com/watch?v={vid}"),
+                video_metadata=t.VideoMetadata(fps=getattr(config, "VIDEO_FPS", 0.2),
+                                               end_offset=f"{getattr(config, 'VIDEO_MAX_SEC', 180)}s"),
+            ))
         return self._call(t.Content(role="user", parts=parts), media_low=True)
 
     def progress(self, issue_title, day_items):
