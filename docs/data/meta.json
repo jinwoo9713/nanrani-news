@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-17T16:03:43Z",
+ "generated_at": "2026-12-17T16:40:22Z",
  "mock": false,
  "channels": [
   {
@@ -72,6 +72,8 @@
   "recent_days": 14,
   "archive_days": 180,
   "analyze_interval_hours": 12,
+  "video_max_sec": 180,
+  "video_frame_every_sec": 2,
   "hot_count": 3,
   "hot_min_channels": 3
  },
@@ -91,7 +93,7 @@
  "stats": {
   "issues_recent": 221,
   "issues_archive": 0,
-  "videos_tracked": 4300,
-  "youtube_api_calls_this_run": 13
+  "videos_tracked": 4311,
+  "youtube_api_calls_this_run": 10
  }
 }
