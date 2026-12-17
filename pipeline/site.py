@@ -39,6 +39,24 @@ def site_text():
     return (name.group(1) if name else "나란히 뉴스"), (tag.group(1) if tag else "")
 
 
+def resolve_site_url():
+    """공유 미리보기용 사이트 주소.
+    1) docs/CNAME 에 연결된 도메인이 있으면 그것을 씀 (GitHub Pages 사용자 도메인)
+    2) 없으면 SITE_URL 변수 — 마크다운 링크 등이 섞여 들어와도 첫 번째 http(s) 주소만 골라냄
+    """
+    cname = DOCS / "CNAME"
+    if cname.exists():
+        lines = cname.read_text(encoding="utf-8").split()
+        domain = lines[0].strip() if lines else ""
+        if domain:
+            return f"https://{domain}/"
+    m = re.search(r"https?://[^\s\[\]()<>\"']+", os.environ.get("SITE_URL") or "")
+    if not m:
+        return ""
+    url = m.group(0)
+    return url if url.endswith("/") else url + "/"
+
+
 def write_if_changed(path, text):
     if path.exists() and path.read_text(encoding="utf-8") == text:
         return False
@@ -117,9 +135,7 @@ def index_entry(d, now):
 
 def export(videos, issues, yt_calls, mock=False):
     site_name, tagline = site_text()
-    site_url = (os.environ.get("SITE_URL") or "").strip()
-    if site_url and not site_url.endswith("/"):
-        site_url += "/"
+    site_url = resolve_site_url()
     tpl = TEMPLATE.read_text(encoding="utf-8")
     now = datetime.now(timezone.utc)
     recent_cut = now - timedelta(days=cfg("RECENT_DAYS", 14))
@@ -194,7 +210,7 @@ def export(videos, issues, yt_calls, mock=False):
             "archive_days": cfg("ARCHIVE_DAYS", 180),
             "analyze_interval_hours": cfg("ANALYZE_INTERVAL_HOURS", 12),
             "video_max_sec": cfg("VIDEO_MAX_SEC", 180),
-            "video_frame_every_sec": round(1 / cfg("VIDEO_FPS", 0.2)),
+            "video_frame_every_sec": round(1 / cfg("VIDEO_FPS", 0.5)),
             "hot_count": hot_n,
             "hot_min_channels": hot_min,
         },
