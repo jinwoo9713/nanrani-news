@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-17T16:40:22Z",
+ "generated_at": "2026-12-17T19:02:17Z",
  "mock": false,
  "channels": [
   {
@@ -93,7 +93,7 @@
  "stats": {
   "issues_recent": 221,
   "issues_archive": 0,
-  "videos_tracked": 4311,
+  "videos_tracked": 4324,
   "youtube_api_calls_this_run": 10
  }
 }
