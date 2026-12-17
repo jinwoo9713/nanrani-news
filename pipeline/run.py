@@ -198,7 +198,12 @@ def group(ai, videos, issues):
     n_new = 0
     for b in range(0, len(pending), config.GROUP_BATCH_SIZE):
         batch = pending[b:b + config.GROUP_BATCH_SIZE]
-        res = ai.group(batch, active)
+        try:
+            res = ai.group(batch, active)
+        except Exception as e:
+            # Gemini 혼잡(503)·한도 초과(429) 등 → 이 영상들은 'new'로 남겨 두고 다음 실행에서 다시 묶음
+            print(f"  ! 쟁점 묶기 실패 — 남은 영상 {len(pending) - b}개는 다음 실행에서 다시 시도: {str(e)[:200]}")
+            break
         temp_map = {}
         for ni in res.get("new_issues", []):
             iid = "i" + datetime.now(timezone.utc).strftime("%y%m%d%H%M") + f"{len(issues):04d}"
@@ -468,15 +473,18 @@ def main():
     print(f"  새 영상 합계 {len(added)}개")
     print("② 중복 제거·필터")
     mark_duplicates(videos, added)
-    print("③ 쟁점 묶기")
-    group(ai, videos, issues)
+    # AI 단계에서 무슨 오류가 나도 실행 전체가 멈추지 않고, 지금까지 결과는 반드시 저장되도록
+    stages = [("③ 쟁점 묶기", lambda: group(ai, videos, issues))]
     if not args.no_analyze:
-        print("③-2 분야·키워드 정리")
-        categorize(ai, issues, videos)
-        print("④ 날짜별 비교 분석")
-        analyze(ai, videos, issues, usage)
-        print("⑤ 경과 요약")
-        progress(ai, issues)
+        stages += [("③-2 분야·키워드 정리", lambda: categorize(ai, issues, videos)),
+                   ("④ 날짜별 비교 분석", lambda: analyze(ai, videos, issues, usage)),
+                   ("⑤ 경과 요약", lambda: progress(ai, issues))]
+    for name, fn in stages:
+        print(name)
+        try:
+            fn()
+        except Exception as e:
+            print(f"  ! {name} 중 오류 — 건너뛰고 저장으로 넘어감: {str(e)[:200]}")
     print("⑥ 저장")
     prune(videos, issues)
     store.save(f["channels"], channels)
